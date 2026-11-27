@@ -172,10 +172,14 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(points) })))
 })
 
-// Views behind the dock load on first open, and startup's data jobs run a task apart (App.vue): wait for both.
+// Views behind the dock load on first open, and startup's data jobs run a setTimeout apart (App.vue): wait for both.
+// Each round waits on a timer too, since flushPromises uses setImmediate, which can run before the jobs' timers fire.
 async function settle() {
   await vi.dynamicImportSettled()
-  for (let i = 0; i < 4; i++) await flushPromises()
+  for (let i = 0; i < 4; i++) {
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve))
+  }
 }
 
 /** Mount the app on the home view with every data source wired. */
