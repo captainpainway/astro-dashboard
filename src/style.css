@@ -451,10 +451,11 @@ html.red-mode { filter: url(#red-mode) brightness(.6); scrollbar-color: #400 #10
 @keyframes tile-pulse { 50% { background: var(--glass-bg-2); } }
 .bento .tile-strip.card-loading { min-height: 180px; } /* the loaded strip's height (179–183px), so it doesn't shift */
 
-/* Sky hero (SkyPanorama.vue): WebGL sky under an HTML overlay positioned in px from the stage's top-left */
-.sky-tile { padding: 0; overflow: hidden; margin: 1.25rem 0 0; }
-.sky-stage { position: relative; aspect-ratio: 2.6 / 1; cursor: grab; outline: none; overflow: hidden;
-  touch-action: pan-y; } /* the page keeps vertical swipes; pinches go to the sky's zoom */
+/* Sky (SkyStage.vue): WebGL sky under an HTML overlay positioned in px from the stage's top-left */
+.sky-stage { position: relative; cursor: grab; outline: none; overflow: hidden; touch-action: none; }
+/* small-kiosk: the home tile is a bento row whose height is what the screen has left, and the stage fills it */
+.sky-tile { padding: 0; overflow: hidden; margin: 0; display: flex; flex-direction: column; min-height: 0; }
+.sky-tile .sky-stage { flex: 1; min-height: 0; }
 .sky-stage:active { cursor: grabbing; }
 .sky-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .sky-name, .sky-compass, .sky-planet { position: absolute; pointer-events: none; white-space: nowrap; }
@@ -505,8 +506,7 @@ html.red-mode { filter: url(#red-mode) brightness(.6); scrollbar-color: #400 #10
 .sky-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   position: relative; }
 .sky-main { position: relative; min-height: 0; display: flex; flex-direction: column; }
-.sky-page .sky-stage { flex: 1; min-height: 0; aspect-ratio: auto; }
-.sky-stage.immersive { touch-action: none; }
+.sky-page .sky-stage { flex: 1; min-height: 0; }
 .sky-nogl { margin: auto; padding: 2rem; text-align: center; }
 .sky-toolbar { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 1rem; flex-wrap: wrap; }
 .sky-toolbar .sky-targets-toggle { margin-left: auto; }
@@ -593,9 +593,7 @@ html.red-mode { filter: url(#red-mode) brightness(.6); scrollbar-color: #400 #10
   .sky-slide-enter-from, .sky-slide-leave-to { transform: translateY(100%); }
 }
 @media (max-width: 700px) {
-  .sky-stage { aspect-ratio: 4 / 3; }
-  .sky-scrub { flex-wrap: wrap; row-gap: 0.5rem; } /* slider on its own row; zoom and time below */
-  .sky-track { flex-basis: 100%; }
+  .sky-track { flex-basis: 100%; } /* slider on its own row; the buttons wrap below it */
 }
 
 /* Page changes crossfade the whole screen via document.startViewTransition (see setView in App.vue).
@@ -615,14 +613,47 @@ html.red-mode { filter: url(#red-mode) brightness(.6); scrollbar-color: #400 #10
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; }
 }
 
-/* Tablet: two columns */
+/* small-kiosk: with the sky tile (OverviewView `showSky`, 1400 × 920 and up) home fills the screen exactly: the sky
+   sits under the top tiles and takes the height left over, and the hourly strip moves to the bottom at full width */
+.page-wide:has(.bento.with-sky) { height: 100dvh; display: flex; flex-direction: column; }
+.page-wide:has(.bento.with-sky) .overview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bento.with-sky { flex: 1; min-height: 0;
+  grid-template-rows: minmax(150px, auto) minmax(150px, auto) minmax(160px, 1fr) auto; }
+.bento.with-sky .sky-tile { grid-column: 1 / span 3; grid-row: 3; }
+.bento.with-sky .tile-strip { grid-column: 1 / -1; grid-row: 4; }
+.page-wide:has(.bento.with-sky) .app-footer { margin-top: 0.75rem; padding-top: 0; }
+
+/* Night times: dusk row over dawn row, in fixed columns so the times line up */
 @media (max-width: 1100px) {
+  .tw-card:not(.compact, .card-night) .tw-times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+}
+
+/* Tablet: two columns, night times beside conditions (small-kiosk: from 860px, so 1024px keeps four columns) */
+@media (max-width: 860px) {
   .bento { grid-template-columns: 1fr 1fr; }
-  .bento .tile-hero, .bento .tile-wide, .bento .tile-tall, .bento .tile-strip { grid-column: 1 / -1; grid-row: auto; }
-  /* Night times: dusk row over dawn row, in fixed columns so the times line up */
-  .tw-card:not(.compact) .tw-times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem 1rem; }
-  .bento .card-night .tw-times > div { display: block; }
-  .bento .card-night .tw-times dd { margin-top: 0.1rem; }
+  .bento .tile-hero { grid-column: 1; grid-row: 1; }
+  .bento .tile-tall { grid-column: 2; grid-row: 1; }
+  .bento .tile-wide, .bento .tile-strip { grid-column: 1 / -1; }
+}
+
+/* small-kiosk: short screens (a 1024 × 600 kiosk) and portrait tablets get tighter spacing and type, so the bento
+   fits without scrolling */
+@media (min-width: 701px) and (max-height: 800px), (min-width: 701px) and (max-width: 860px) {
+  .page-wide { padding: 0.75rem 1rem; }
+  .page-wide .app-header h1 { font-size: 1.15rem; }
+  .page-wide .bento { gap: 10px; margin-top: 0.6rem; grid-auto-rows: auto; }
+  .bento .ov-card, .bento .tile-hero, .bento .tile-wide, .bento .tile-tall, .bento .tile-sm { padding: 12px 14px; }
+  .bento .ov-card h2 { margin-bottom: 0.4rem; font-size: 0.8rem; }
+  .ov-hero-rating { font-size: 1.25rem; margin: 0 0 0.75rem; }
+  .ov-stat-value { font-size: 1.2rem; }
+  .ov-now { padding-top: 0.6rem; }
+  .ov-best-emoji { font-size: 1.4rem; }
+  .ov-best-time { font-size: 1.3rem; }
+  .bento .card-hourly .hour-chip { padding: 0.3rem 0.5rem; gap: 0; }
+  .bento .card-night .tw-times { gap: 0.3rem; }
+  .bento .card-night .tw-bar { margin-bottom: 0.6rem; }
+  .bento .card-night .tw-summary { padding-top: 0.5rem; }
+  .page-wide .app-footer { margin-top: 0.5rem; padding-top: 0; }
 }
 
 /* Target list: shorter score track so the 8-column table still fits beside the dock */
@@ -690,6 +721,11 @@ html.red-mode { filter: url(#red-mode) brightness(.6); scrollbar-color: #400 #10
   .dock-indicator::before { left: 25%; right: 25%; top: -0.4rem; bottom: auto; width: auto; height: 3px;
     border-radius: 0 0 3px 3px; }
   .bento { grid-template-columns: 1fr; gap: 12px; }
+  .bento .tile-hero, .bento .tile-tall { grid-column: 1 / -1; grid-row: auto; } /* undo the tablet's side-by-side pair */
+  /* Night times: dusk row over dawn row, in fixed columns so the times line up */
+  .bento .card-night .tw-times { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+  .bento .card-night .tw-times > div { display: block; }
+  .bento .card-night .tw-times dd { margin-top: 0.1rem; }
   .bento .ov-card { padding: 18px; }
   .bento .tile-hero { padding: 22px; }
   .bento .card-conditions { order: 1; }

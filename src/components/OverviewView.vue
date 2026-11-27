@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { bestDarkHour, summarizeHours } from '../engine/forecast'
 import { fmtTime, lunarEmpty, weatherEmoji } from '../format'
 import { ratingStyle, normalizeRating } from '../ratings'
@@ -19,6 +19,13 @@ const props = defineProps({
 })
 const emit = defineEmits(['expand', 'details']) // details: a sky tile target to open in Tonight
 const skyFailed = ref(false)
+// small-kiosk: the sky tile only shows where it fits beside the other tiles without the page scrolling
+const roomyQuery = window.matchMedia?.('(min-width: 1400px) and (min-height: 920px)')
+const roomy = ref(!!roomyQuery?.matches)
+const onRoomy = (e) => { roomy.value = e.matches }
+roomyQuery?.addEventListener?.('change', onRoomy)
+onBeforeUnmount(() => roomyQuery?.removeEventListener?.('change', onRoomy))
+const showSky = computed(() => roomy.value && props.location && props.sky && !skyFailed.value)
 
 const INSTRUMENT_LABELS = { dob_8inch: '8" Dobsonian', dwarf_mini: 'Dwarf Mini' }
 
@@ -46,7 +53,7 @@ const bestWindow = computed(() => bestDarkHour(props.forecast?.hours ?? []))
 
 // The hourly chip whose hour contains the sky tile's time.
 const scrubTime = ref(null)
-const scrubHour = computed(() => (props.forecast?.hours ?? []).find((h) => {
+const scrubHour = computed(() => (showSky.value ? props.forecast?.hours ?? [] : []).find((h) => {
   const t = Date.parse(h.time)
   return scrubTime.value >= t && scrubTime.value < t + 3_600_000
 })?.time ?? null)
@@ -59,10 +66,10 @@ const topLunar = computed(() => {
 
 <template>
   <div class="overview">
-  <SkyPanorama v-if="location && sky && !skyFailed" :sky="sky" :location="location" :tonight="tonight"
-               :best-hour="bestWindow?.time ?? null" @time="scrubTime = $event" @failed="skyFailed = true"
-               @expand="emit('expand')" @details="emit('details', $event)" />
-  <section class="bento">
+  <section class="bento" :class="{ 'with-sky': showSky }">
+    <SkyPanorama v-if="showSky" :sky="sky" :location="location" :tonight="tonight"
+                 :best-hour="bestWindow?.time ?? null" @time="scrubTime = $event" @failed="skyFailed = true"
+                 @expand="emit('expand')" @details="emit('details', $event)" />
     <!-- Conditions: the hero — "is tonight worth it?" -->
     <article v-if="tonight" class="panel ov-card tile-hero card-conditions">
       <h2>tonight's conditions</h2>

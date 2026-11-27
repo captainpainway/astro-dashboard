@@ -30,7 +30,7 @@ function openDetails(id) {
 
 <template>
   <section class="panel sky-tile" :aria-label="`Sky over ${location.name} tonight`">
-    <SkyStage v-model:selected-id="selectedId" :sky="sky" :location="location" :targets="targets" details
+    <SkyStage v-model:selected-id="selectedId" :sky="sky" :location="location" :targets="targets"
               @details="openDetails" @failed="emit('failed')" />
     <div class="sky-scrub">
       <SkyScrubber :sky="sky" :best-hour="bestHour" />
