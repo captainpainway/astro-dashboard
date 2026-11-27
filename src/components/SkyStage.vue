@@ -33,8 +33,6 @@ const props = defineProps({
   emphasis: { type: Object, default: null }, // Set of ids ringed at full strength; the other rings are dimmed
   layers: { type: Object, default: () => DEFAULT_LAYERS }, // see SkyLayersMenu
   highlight: { type: Object, default: null }, // a search entry to mark with a dashed ring
-  immersive: { type: Boolean, default: false }, // sky page: plain wheel zooms, one finger drags both ways
-  details: { type: Boolean, default: false }, // sky page: the picked target's tooltip links to its row in Tonight
 })
 const emit = defineEmits(['failed', 'update:selectedId', 'details'])
 
@@ -147,8 +145,7 @@ function onKey(e) {
   view.yaw += k[0]
   view.pitch = Math.min(85, Math.max(5, view.pitch + k[1]))
 }
-// On the tile a plain scroll keeps scrolling the page and shows how to zoom instead; Ctrl + scroll zooms
-// (trackpad pinches arrive as Ctrl + wheel too). The sky page fills the screen, so there a plain scroll zooms.
+// Scrolling zooms (trackpad pinches arrive as Ctrl + wheel too).
 const hint = ref('')
 let hintTimer = 0
 function showHint(text) {
@@ -157,16 +154,13 @@ function showHint(text) {
   hintTimer = setTimeout(() => { hint.value = '' }, 1500)
 }
 function onWheel(e) {
-  if (!props.immersive && !e.ctrlKey && !e.metaKey) {
-    return showHint(`${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} + scroll to zoom`)
-  }
   e.preventDefault()
   hint.value = ''
   sky.zoomBy(Math.exp(-e.deltaY * 0.002), false)
 }
 
-// Two fingers zoom by how far apart they move and tilt by how far they move up or down together (on the tile one
-// finger only turns, so vertical swipes scroll the page); the drag pauses until fewer than two are down.
+// Two fingers zoom by how far apart they move and tilt by how far they move up or down together; the drag pauses
+// until fewer than two are down.
 const fingers = new Map()
 let pinch = null
 let hinted = false
@@ -176,7 +170,7 @@ function onPointerDown(e) {
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   if (e.pointerType === 'touch' && !hinted) {
     hinted = true
-    showHint(props.immersive ? 'Pinch to zoom' : 'Two fingers to tilt and zoom')
+    showHint('Pinch to zoom')
   }
   if (fingers.size !== 2) return
   drag?.disable()
@@ -213,7 +207,7 @@ onMounted(() => {
     })
     observer.observe(stage.value)
   }
-  // Dragging moves the sky with the pointer. On the tile's touch screens only sideways, so vertical swipes scroll.
+  // Dragging moves the sky with the pointer.
   let last = null
   const move = function () {
     const d = cam.value.degPerPx
@@ -223,7 +217,7 @@ onMounted(() => {
   }
   drag = Draggable.create(document.createElement('div'), {
     trigger: stage.value,
-    type: !props.immersive && window.matchMedia?.('(pointer: coarse)').matches ? 'x' : 'x,y',
+    type: 'x,y',
     inertia: !reduceMotion(),
     dragClickables: false,
     onPress() { sky.touch(); last = { x: this.x, y: this.y } },
@@ -241,7 +235,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="stage" class="sky-stage" :class="{ immersive }" tabindex="0"
+  <div ref="stage" class="sky-stage" tabindex="0"
        aria-label="sky view: drag or use the arrow keys to look around, + and − to zoom" :style="{ '--dark': dark }"
        @keydown="onKey" @wheel="onWheel" @pointerdown="onPointerDown" @pointermove="onPointerMove"
        @pointerup="onPointerUp" @pointercancel="onPointerUp">
@@ -272,13 +266,13 @@ onBeforeUnmount(() => {
     </template>
     <Transition :css="false" @enter="tipIn" @leave="tipOut">
       <span v-if="selected" :key="selected.id" class="moon-tip sky-tip"
-            :class="{ 'sky-tip-linked': details && selected.id === selectedId }" role="tooltip" :style="pos(selected.p)">
+            :class="{ 'sky-tip-linked': selected.id === selectedId }" role="tooltip" :style="pos(selected.p)">
         <span class="moon-tip-item">
           <strong>{{ selected.name }}</strong>
           <span class="muted small">{{ selected.targetClass }} · {{ Math.round(selected.alt) }}° up, {{ compass(selected.az) }}</span>
           <span class="muted small">Best at {{ fmtTime(selected.bestTime) }}</span>
           <span class="muted small">{{ selected.instruments.map((i) => INSTRUMENTS[i]?.label ?? i).join(' · ') }}</span>
-          <button v-if="details && selected.id === selectedId" type="button" class="sky-tip-link small"
+          <button v-if="selected.id === selectedId" type="button" class="sky-tip-link small"
                   @click.stop="emit('details', selected.id)">Details in Tonight →</button>
         </span>
       </span>

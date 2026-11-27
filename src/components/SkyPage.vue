@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
     <div class="sky-body">
       <div class="sky-main">
         <SkyStage v-if="!failed" v-model:selected-id="selectedId" :sky="sky" :location="location" :targets="shown"
-                  :hover-id="hoverId" :emphasis="emphasis" :layers="layers" :highlight="highlight" immersive details
+                  :hover-id="hoverId" :emphasis="emphasis" :layers="layers" :highlight="highlight"
                   @details="openDetails(all.find((t) => t.id === $event))"
                   @failed="failed = true" />
         <p v-else class="sky-nogl muted">Your browser can't draw the sky (WebGL is unavailable).</p>

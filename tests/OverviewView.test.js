@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import OverviewView from '../src/components/OverviewView.vue'
-import { Draggable } from 'gsap/Draggable'
-import SkyPanorama from '../src/components/SkyPanorama.vue'
-import { nightRange } from '../src/engine/sky'
+import { useSkyView } from '../src/composables/useSkyView'
 import { toLocalIso } from '../src/engine/time'
 import { fmtTime } from '../src/format'
-import { useSkyView } from '../src/composables/useSkyView'
 
 const tonight = {
   mode: 'window',
@@ -218,6 +215,7 @@ describe('OverviewView', () => {
   })
 })
 
+// small-kiosk: the sky tile shows only on screens with room for it beside the other tiles (1400 × 920 and up).
 const location = { name: 'Big Bend National Park, TX', latitude: 29.33, longitude: -103.21, elevationM: 1111,
                    timezone: 'America/Chicago' }
 const stubGl = () => {
@@ -225,358 +223,91 @@ const stubGl = () => {
   const gl = new Proxy({}, { get: () => () => ({}) }) // every GL call is a no-op
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(gl)
 }
+const ROOMY = '(min-width: 1400px) and (min-height: 920px)'
+const media = ({ roomy = true } = {}) => vi.stubGlobal('matchMedia', (q) => ({
+  matches: q === '(prefers-reduced-motion: reduce)' || (q === ROOMY && roomy),
+}))
+// 00:00 CDT on 2026-10-06 at Big Bend: M45 is 28° up in the ENE.
+const NIGHT = new Date('2026-10-06T05:00:00Z')
+const at = (date) => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(date) }
+const target = (id, name, targetClass, score) => ({
+  id, name, targetClass, score, maxAlt: 60, bestTime: '2026-10-06T01:00:00-05:00', altAtBest: 60, azAtBest: 90,
+  window: { start: '2026-10-05T20:52:00-05:00', end: '2026-10-06T06:10:00-05:00' }, moonInterference: 0, notes: '',
+})
+const skyTonight = { ...tonight, instruments: { dob_8inch: [target('M45', 'Pleiades', 'messier', 95)],
+                                                dwarf_mini: [target('M45', 'Pleiades', 'cluster', 90)] } }
+const hour = (time, score) => ({ ...forecast.hours[0], time, isDark: true, score })
+const skyForecast = { ...forecast, hours: [hour('2026-10-05T21:00:00-05:00', 50), hour('2026-10-05T23:00:00-05:00', 80),
+                                           hour('2026-10-06T00:00:00-05:00', 70)] }
+const mountSky = async (props = {}) => {
+  const w = mount(OverviewView, { props: { ...allProps, location, sky: useSkyView(), tonight: skyTonight, forecast: skyForecast, ...props } })
+  await flushPromises()
+  return w
+}
+const atChips = (w) => w.findAll('.hour-chip').map((c) => c.classes().includes('at'))
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('OverviewView sky tile', () => {
   it('has no sky tile without a location', () => {
     stubGl()
+    media()
     expect(mount(OverviewView, { props: allProps }).find('.sky-tile').exists()).toBe(false)
   })
 
-  it('shows the sky tile above the bento when WebGL works', async () => {
+  it('shows the sky tile inside the bento on a large screen when WebGL works', async () => {
     stubGl()
-    const w = mount(OverviewView, { props: { ...allProps, location, sky: useSkyView() } })
-    await flushPromises()
-    expect(w.find('.sky-tile canvas').exists()).toBe(true)
+    media()
+    const w = await mountSky()
+    expect(w.find('.bento.with-sky > .sky-tile canvas').exists()).toBe(true)
     expect(w.find('.sky-tile').attributes('aria-label')).toBe('Sky over Big Bend National Park, TX tonight')
-    expect(w.find('.sky-tile').element.nextElementSibling.classList.contains('bento')).toBe(true)
+  })
+
+  it('leaves the sky to the sky page on smaller screens', async () => {
+    stubGl()
+    media({ roomy: false })
+    const w = await mountSky()
+    expect(w.find('.sky-tile').exists()).toBe(false)
+    expect(w.find('.bento').classes()).not.toContain('with-sky')
   })
 
   it('drops the sky tile and keeps the bento when WebGL is missing', async () => {
-    const w = mount(OverviewView, { props: { ...allProps, location, sky: useSkyView() } }) // jsdom has no WebGLRenderingContext
-    await flushPromises()
+    media() // jsdom has no WebGLRenderingContext
+    const w = await mountSky()
     expect(w.find('.sky-tile').exists()).toBe(false)
     expect(w.find('.card-conditions').exists()).toBe(true)
   })
 
   it('drops the sky tile when the WebGL context is lost', async () => {
     stubGl()
-    const w = mount(OverviewView, { props: { ...allProps, location, sky: useSkyView() } })
-    await flushPromises()
+    media()
+    const w = await mountSky()
     w.find('.sky-tile canvas').element.dispatchEvent(new Event('webglcontextlost'))
     await flushPromises()
     expect(w.find('.sky-tile').exists()).toBe(false)
   })
-})
 
-// 00:00 CDT on 2026-10-06 at Big Bend: M45 is 28° up in the ENE, Saturn (54°) and SS Cyg (68°) are above a view that
-// faces M45, and M42 is below the horizon. 13:00 CDT the day before is daytime, before the 19:33 sunset.
-const NIGHT = new Date('2026-10-06T05:00:00Z')
-const DAY = new Date('2026-10-05T18:00:00Z')
-const target = (id, name, targetClass, score) => ({
-  id, name, targetClass, score, maxAlt: 60, bestTime: '2026-10-06T01:00:00-05:00', altAtBest: 60, azAtBest: 90,
-  window: { start: '2026-10-05T20:52:00-05:00', end: '2026-10-06T06:10:00-05:00' }, moonInterference: 0, notes: '',
-})
-const skyTonight = { ...tonight, instruments: {
-  dob_8inch: [target('M45', 'Pleiades', 'messier', 95), target('Saturn', 'Saturn', 'planet', 60),
-              target('SS Cyg', 'SS Cyg', 'variable', 50), target('M42', 'Orion Nebula', 'messier', 40),
-              target('nowhere', 'Nowhere', 'messier', 30)],
-  dwarf_mini: [target('M45', 'Pleiades', 'cluster', 90)],
-} }
-const hour = (time, score) => ({ ...forecast.hours[0], time, isDark: true, score })
-const skyForecast = { ...forecast, hours: [hour('2026-10-05T21:00:00-05:00', 50), hour('2026-10-05T23:00:00-05:00', 80),
-                                           hour('2026-10-06T00:00:00-05:00', 70)] }
-const media = ({ reduce = false, coarse = false } = {}) => vi.stubGlobal('matchMedia', (q) => ({
-  matches: (q === '(prefers-reduced-motion: reduce)' && reduce) || (q === '(pointer: coarse)' && coarse),
-}))
-const at = (date, extra = {}) => { vi.useFakeTimers({ toFake: ['Date'], ...extra }); vi.setSystemTime(date) }
-const mountSky = async (props = {}) => {
-  stubGl()
-  const w = mount(OverviewView, { props: { ...allProps, location, sky: useSkyView(), tonight: skyTonight, forecast: skyForecast, ...props } })
-  await flushPromises()
-  return w
-}
-const ringLabels = (w) => w.findAll('.sky-ring').map((b) => b.attributes('aria-label'))
-const edgeLabels = (w) => w.findAll('.sky-edge').map((b) => b.attributes('aria-label')).sort()
-// Where a sky marker sits on the stage: markers move by --x/--y (a transform), not left/top
-const xy = (el) => ({ x: parseFloat(el.element.style.getPropertyValue('--x')),
-                      y: parseFloat(el.element.style.getPropertyValue('--y')) })
-const timeText = (w) => w.find('.sky-time').text()
-const atChips = (w) => w.findAll('.hour-chip').map((c) => c.classes().includes('at'))
-const near = (a, b, tol) => expect(Math.abs(a - b)).toBeLessThan(tol)
-
-describe('SkyPanorama overlay and time', () => {
-  it('rings on-screen targets once each, pins the others to the edge, and skips targets below the horizon or unknown', async () => {
+  it('highlights the hour the sky shows, and moves the highlight with the scrubber', async () => {
     at(NIGHT)
-    media({ reduce: true })
+    stubGl()
+    media()
     const w = await mountSky()
-    expect(ringLabels(w)).toEqual(['Pleiades, messier, 28° up, ENE']) // the view opens facing the #1 target
-    expect(edgeLabels(w)).toEqual(['Turn to SS Cyg', 'Turn to Saturn'])
-    expect(w.find('.sky-tile').text()).not.toContain('Orion Nebula')
-    expect(w.find('.sky-tile').text()).not.toContain('Nowhere')
-  })
-
-  it('still rings the targets when the tonight plan is in instant mode', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky({ tonight: { ...skyTonight, mode: 'instant' } })
-    expect(ringLabels(w)).toEqual(['Pleiades, messier, 28° up, ENE'])
-  })
-
-  it('splits the ring of a target both instruments list, and names both in its tooltip', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    const ring = w.find('.sky-ring')
-    expect(ring.element.style.getPropertyValue('--ring-a')).toBe('#7aa2ff')
-    expect(ring.element.style.getPropertyValue('--ring-b')).toBe('#f0abfc')
-    await ring.trigger('mouseenter')
-    const tip = w.find('.sky-tip')
-    expect(tip.text()).toContain('Pleiades')
-    expect(tip.text()).toContain('8" Dobsonian · Dwarf Mini')
-    expect(tip.text()).toContain('Best at 1:00 AM')
-    await ring.trigger('mouseleave')
-    await flushPromises()
-    expect(w.find('.sky-tip').exists()).toBe(false)
-  })
-
-  it('keeps a clicked ring’s tooltip up with a link to the target in Tonight', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    const ring = w.find('.sky-ring')
-    await ring.trigger('mouseenter')
-    expect(w.find('.sky-tip-link').exists()).toBe(false) // hover alone shows no link
-    await ring.trigger('click')
-    await ring.trigger('mouseleave')
-    await flushPromises()
-    const link = w.find('.sky-tip-link')
-    expect(link.text()).toBe('Details in Tonight →')
-    await link.trigger('click')
-    expect(w.emitted('details')).toEqual([[{ id: 'M45', instrument: 'dob_8inch' }]])
-  })
-
-  it('opens at the current time at night, in the site time zone, and highlights that hour', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    expect(timeText(w)).toBe('12:00 AM')
     expect(atChips(w)).toEqual([false, false, true])
-  })
-
-  it('shows the site clock, not the viewer clock', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky({ location: { ...location, timezone: 'America/New_York' } })
-    expect(timeText(w)).toBe('1:00 AM')
-  })
-
-  it('moves the time and the hourly highlight with the scrubber', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
     const input = w.find('.sky-range')
     const min = Number(input.attributes('min'))
-    await input.setValue(String(min + 90 * 60_000)) // 90 minutes after sunset, on the 5-minute grid
-    expect(timeText(w)).toBe(fmtTime(toLocalIso(new Date(min + 90 * 60_000), 'America/Chicago')))
-    expect(atChips(w)).toEqual([true, false, false]) // 19:33 sunset + 90 min falls in the 21:00 hour
+    await input.setValue(String(min + 90 * 60_000)) // 19:33 sunset + 90 min falls in the 21:00 hour
+    expect(w.find('.sky-time').text()).toBe(fmtTime(toLocalIso(new Date(min + 90 * 60_000), 'America/Chicago')))
+    expect(atChips(w)).toEqual([true, false, false])
   })
 
-  it('opens on the best dark hour in daytime when motion is reduced', async () => {
-    at(DAY)
-    media({ reduce: true })
-    expect(timeText(await mountSky())).toBe('11:00 PM') // the 23:00 hour scores best
-  })
-
-  it('opens at astronomical dusk in daytime before the forecast has loaded', async () => {
-    at(DAY)
-    media({ reduce: true })
-    expect(timeText(await mountSky({ forecast: null }))).toBe('8:52 PM')
-  })
-
-  it('plays the intro from sunset in daytime, and a key press stops it', async () => {
-    at(DAY, { shouldAdvanceTime: true })
+  it('opens a ring’s target in Tonight, and asks for the full sky page from the expand button', async () => {
+    at(NIGHT)
+    stubGl()
     media()
     const w = await mountSky()
-    expect(timeText(w)).toBe('7:33 PM')
-    await vi.waitFor(() => expect(timeText(w)).not.toBe('7:33 PM'), { timeout: 3000 })
-    await w.find('.sky-stage').trigger('keydown', { key: 'ArrowLeft' })
-    const stopped = timeText(w)
-    await new Promise((r) => setTimeout(r, 300))
-    expect(timeText(w)).toBe(stopped)
-  })
-
-  it('restarts in the new night when the location changes mid-intro', async () => {
-    at(DAY, { shouldAdvanceTime: true })
-    media()
-    const w = await mountSky()
-    const seattle = { name: 'Seattle, WA', latitude: 47.61, longitude: -122.33, timezone: 'America/Los_Angeles' }
-    await w.setProps({ location: seattle })
-    await flushPromises()
-    const range = nightRange(seattle, new Date())
-    expect(w.find('.sky-range').attributes('min')).toBe(String(range.start.getTime()))
-    await new Promise((r) => setTimeout(r, 300))
-    const last = w.findComponent(SkyPanorama).emitted('time').at(-1)[0]
-    expect(last >= range.start.getTime() && last <= range.end.getTime()).toBe(true)
-  })
-
-  it('turns to a target when its edge marker is clicked', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    await w.findAll('.sky-edge').find((b) => b.text().includes('Saturn')).trigger('click')
-    expect(ringLabels(w).some((l) => l.startsWith('Saturn'))).toBe(true)
-    expect(edgeLabels(w)).not.toContain('Turn to Saturn')
-  })
-
-  it('keeps edge markers from overlapping, favouring the best targets', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const crab = target('M1', 'Crab Nebula supernova remnant', 'messier', 20) // near M45 with a long name
-    const w = await mountSky({ tonight: { ...skyTonight, instruments: { ...skyTonight.instruments, dwarf_mini: [crab] } } })
-    for (let i = 0; i < 18; i++) await w.find('.sky-stage').trigger('keydown', { key: 'ArrowLeft' }) // face away
-    const chips = w.findAll('.sky-edge').map((b) =>
-      ({ ...xy(b), w: 7 * b.text().length + 20 }))
-    expect(edgeLabels(w)).toContain('Turn to Pleiades')
-    for (const [i, a] of chips.entries()) {
-      for (const b of chips.slice(i + 1)) expect(Math.abs(a.x - b.x) >= (a.w + b.w) / 2 || Math.abs(a.y - b.y) >= 24).toBe(true)
-    }
-  })
-
-  it('never draws a ring cut off by the tile edge', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    for (let i = 0; i < 36; i++) {
-      for (const r of w.findAll('.sky-ring')) {
-        const { x, y } = xy(r)
-        expect(x >= 12 && x <= 988 && y >= 12 && y <= 373, `${x},${y}`).toBe(true) // jsdom tile is 1000 × 385
-      }
-      await w.find('.sky-stage').trigger('keydown', { key: i % 2 ? 'ArrowRight' : 'ArrowUp' })
-    }
-  })
-
-  // How far the Pleiades ring sits from the centre of the 1000 × 385 jsdom tile: it grows as the view zooms in.
-  const spread = (w) => {
-    const { x, y } = xy(w.find('.sky-ring'))
-    return Math.hypot(x - 500, y - 192.5)
-  }
-
-  it('zooms with the + and − buttons and keys, between the full field and 4×', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    const zoomIn = w.find('[aria-label="zoom in"]')
-    const zoomOut = w.find('[aria-label="zoom out"]')
-    const wide = spread(w)
-    expect(zoomOut.attributes('disabled')).toBeDefined()
-    await zoomIn.trigger('click')
-    expect(spread(w)).toBeGreaterThan(wide * 1.3)
-    for (let i = 0; i < 6; i++) await zoomIn.trigger('click')
-    expect(zoomIn.attributes('disabled')).toBeDefined()
-    near(spread(w) / wide, 4.5, 0.5) // 143° → 36°: stereographic magnifies by tan(35.7°) / tan(8.9°) ≈ 4.6
-    await w.find('.sky-stage').trigger('keydown', { key: '-' })
-    expect(spread(w)).toBeLessThan(wide * 3.5)
-    for (let i = 0; i < 6; i++) await w.find('.sky-stage').trigger('keydown', { key: '-' })
-    near(spread(w), wide, 0.01)
-    await w.find('.sky-stage').trigger('keydown', { key: '+' })
-    expect(spread(w)).toBeGreaterThan(wide * 1.3)
-  })
-
-  it('zooms with Ctrl + scroll, and leaves a plain scroll to the page with a hint', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    const stage = w.find('.sky-stage').element
-    const wide = spread(w)
-    const plain = new WheelEvent('wheel', { deltaY: -100, cancelable: true })
-    stage.dispatchEvent(plain)
-    await flushPromises()
-    expect(plain.defaultPrevented).toBe(false)
-    expect(spread(w)).toBe(wide)
-    expect(w.find('.sky-hint').text()).toMatch(/(Ctrl|⌘) \+ scroll to zoom/)
-    const ctrl = new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, cancelable: true })
-    stage.dispatchEvent(ctrl)
-    await flushPromises()
-    expect(ctrl.defaultPrevented).toBe(true)
-    expect(spread(w)).toBeGreaterThan(wide * 1.1)
-  })
-
-  it('zooms with a two-finger pinch', async () => {
-    at(NIGHT)
-    media({ reduce: true, coarse: true })
-    const w = await mountSky()
-    const stage = w.find('.sky-stage').element
-    const pointer = (type, pointerId, clientX) =>
-      stage.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, clientX, clientY: 200 }))
-    const wide = spread(w)
-    pointer('pointerdown', 1, 400)
-    pointer('pointerdown', 2, 500)
-    pointer('pointermove', 2, 600) // fingers twice as far apart
-    await flushPromises()
-    near(spread(w) / wide, 2, 0.3)
-    pointer('pointerup', 2, 600)
-    pointer('pointerup', 1, 400)
-    pointer('pointerdown', 3, 400)
-    pointer('pointermove', 3, 700) // one finger alone doesn't zoom
-    await flushPromises()
-    near(spread(w) / wide, 2, 0.3)
-  })
-
-  it('tilts with a two-finger vertical drag, and says so on the first touch', async () => {
-    at(NIGHT)
-    media({ reduce: true, coarse: true })
-    const w = await mountSky()
-    const stage = w.find('.sky-stage').element
-    const pointer = (type, pointerId, clientY) => stage.dispatchEvent(
-      Object.assign(new Event(type, { bubbles: true }), { pointerId, pointerType: 'touch', clientX: 400 + 100 * pointerId, clientY }))
-    const top = () => xy(w.find('.sky-ring')).y
-    const before = top()
-    pointer('pointerdown', 1, 100)
-    await flushPromises()
-    expect(w.find('.sky-hint').text()).toBe('Two fingers to tilt and zoom')
-    pointer('pointerdown', 2, 100)
-    pointer('pointermove', 1, 160)
-    pointer('pointermove', 2, 160) // both fingers 60px down: the sky follows them, so the view tilts up
-    await flushPromises()
-    expect(top()).toBeGreaterThan(before + 30)
-  })
-
-  it('asks for the full sky page from the expand button', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
+    await w.find('.sky-ring').trigger('click')
+    await w.find('.sky-tip-link').trigger('click')
+    expect(w.emitted('details')).toEqual([[{ id: 'M45', instrument: 'dob_8inch' }]])
     await w.find('.sky-expand').trigger('click')
     expect(w.emitted('expand')).toHaveLength(1)
-  })
-
-  it('turns the view with the arrow keys', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky()
-    const x = () => xy(w.find('.sky-ring')).x
-    const before = x()
-    await w.find('.sky-stage').trigger('keydown', { key: 'ArrowRight' })
-    expect(x()).toBeLessThan(before)
-  })
-
-  it('faces the #1 target when the plan arrives after the tile opened', async () => {
-    at(NIGHT)
-    media({ reduce: true })
-    const w = await mountSky({ tonight: null })
-    expect(w.findAll('.sky-ring')).toHaveLength(0)
-    await w.setProps({ tonight: skyTonight })
-    await flushPromises()
-    expect(ringLabels(w)).toEqual(['Pleiades, messier, 28° up, ENE'])
-  })
-
-  it('announces the time and how many targets are up once the time settles', async () => {
-    at(NIGHT, { toFake: ['Date', 'setTimeout', 'clearTimeout'] })
-    media({ reduce: true })
-    const w = await mountSky()
-    vi.advanceTimersByTime(500)
-    await flushPromises()
-    expect(w.find('.sky-tile [role="status"]').text()).toBe('12:00 AM, 3 of 4 targets above the horizon')
-  })
-
-  it('drags only sideways on touch screens so vertical swipes scroll the page', async () => {
-    at(NIGHT)
-    const create = vi.spyOn(Draggable, 'create')
-    media({ coarse: true })
-    await mountSky()
-    expect(create.mock.calls.at(-1)[1].type).toBe('x')
-    media()
-    await mountSky()
-    expect(create.mock.calls.at(-1)[1].type).toBe('x,y')
   })
 })
